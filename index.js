@@ -1,61 +1,88 @@
-const express = require('express');
-const axios = require('axios');
-const { GoogleGenerativeAI } = require('@google/generative-ai');
+const express = require("express");
+const axios = require("axios");
 const app = express();
 app.use(express.json());
 
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_KEY);
-const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
-
-const VERIFY_TOKEN = process.env.VERIFY_TOKEN || "future123";
+const VERIFY_TOKEN = process.env.VERIFY_TOKEN;
 const WHATSAPP_TOKEN = process.env.WHATSAPP_TOKEN;
 const PHONE_NUMBER_ID = process.env.PHONE_NUMBER_ID;
-const SHEET_ID = "1N4rZVw4hQVJ9y2HqWz8gqJdXyO9Qm4V3GvFfG3D2s";
-const SHEET_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json`;
+const GEMINI_KEY = process.env.GEMINI_KEY;
+const SHEET_URL = process.env.SHEET_URL;
 
-async function sendWhatsApp(to, text) {
-  await axios.post(`https://graph.facebook.com/v21.0/${PHONE_NUMBER_ID}/messages`, {
-    messaging_product: "whatsapp",
-    to: to,
-    type: "text",
-    text: { body: text }
-  }, { headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}` } });
+// Sheet থেকে ডাটা আনা
+async function getSheetData() {
+  try {
+    let url = SHEET_URL;
+    // Google Sheet লিংক থেকে ID বের করে CSV বানানো
+    const match = SHEET_URL.match(/\/d\/([^\/]+)/);
+    if (match) {
+      url = `https://docs.google.com/spreadsheets/d/${match[1]}/export?format=csv`;
+    }
+    const res = await axios.get(url);
+    return res.data;
+  } catch (e) {
+    console.log("Sheet Error:", e.message);
+    return "";
+  }
 }
 
-// 1. Verify - Meta jokhon check korbe
-app.get('/webhook', (req, res) => {
-  const mode = req.query['hub.mode'];
-  const token = req.query['hub.verify_token'];
-  const challenge = req.query['hub.challenge'];
-  if (mode === 'subscribe' && token === VERIFY_TOKEN) {
-    console.log('WEBHOOK VERIFIED');
-    res.status(200).send(challenge);
+// Gemini দিয়ে রিপ্লাই বানানো
+async function askGemini(userMsg, sheetData) {
+  const prompt = `তুমি Future IT এর দোকানের সহকারী। বাংলায় সুন্দর করে, ছোট করে উত্তর দাও।
+
+দোকানের প্রোডাক্ট লিস্ট (Sheet থেকে):
+${sheetData}
+
+কাস্টমারের মেসেজ: ${userMsg}
+
+নিয়ম:
+- Sheet এ থাকলে দাম আর Details থেকে উত্তর দাও
+- Sheet এ না থাকলে বলো দোকানে যোগাযোগ করতে
+- দাম না জানলে বানিয়ে বলো না`;
+
+  const res = await axios.post(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${GEMINI_KEY}`,
+    { contents: [{ parts: [{ text: prompt }] }] }
+  );
+  return res.data.candidates[0].content.parts[0].text;
+}
+
+// Webhook Verify
+app.get("/webhook", (req, res) => {
+  if (req.query["hub.verify_token"] === VERIFY_TOKEN) {
+    res.send(req.query["hub.challenge"]);
   } else {
     res.sendStatus(403);
   }
 });
 
-// 2. Message ashle
-app.post('/webhook', async (req, res) => {
+// মেসেজ আসলে
+app.post("/webhook", async (req, res) => {
+  res.sendStatus(200);
   try {
-    const entry = req.body.entry?.[0]?.changes?.[0]?.value;
-    const msg = entry?.messages?.[0];
-    if (!msg || !msg.text) return res.sendStatus(200);
+    const msg = req.body.entry?.[0]?.changes?.[0]?.value?.messages?.[0];
+    if (!msg) return;
     const from = msg.from;
-    const text = msg.text.body;
-    console.log('User:', text);
+    const text = msg.text?.body || "";
+    console.log("User:", text);
 
-    const prompt = `Tumi Future IT, Maulvibazar er WhatsApp assistant. Tumi Sylheti/Bangla te kotha bolo, friendly. User bolche: ${text}. Course, admission, computer shikha niye help koro. Short reply dao.`;
-    const result = await model.generateContent(prompt);
-    const reply = result.response.text();
-    await sendWhatsApp(from, reply);
-    res.sendStatus(200);
+    const sheetData = await getSheetData();
+    const reply = await askGemini(text, sheetData);
+
+    await axios.post(
+      `https://graph.facebook.com/v18.0/${PHONE_NUMBER_ID}/messages`,
+      {
+        messaging_product: "whatsapp",
+        to: from,
+        text: { body: reply },
+      },
+      { headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}` } }
+    );
+    console.log("Reply sent");
   } catch (e) {
-    console.log('Error:', e.message);
-    res.sendStatus(200);
+    console.log("Error:", e.response?.data || e.message);
   }
 });
 
-app.get('/', (req, res) => res.send('Future IT Bot Live'));
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log('Server running on ' + PORT));
+app.get("/", (req, res) => res.send("Bot Running"));
+app.listen(process.env.PORT || 10000, () => console.log("Server running"));
