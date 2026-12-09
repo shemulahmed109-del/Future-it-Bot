@@ -9,11 +9,9 @@ const PHONE_NUMBER_ID = process.env.PHONE_NUMBER_ID;
 const GEMINI_KEY = process.env.GEMINI_KEY;
 const SHEET_URL = process.env.SHEET_URL;
 
-// Sheet থেকে ডাটা আনা
 async function getSheetData() {
   try {
     let url = SHEET_URL;
-    // Google Sheet লিংক থেকে ID বের করে CSV বানানো
     const match = SHEET_URL.match(/\/d\/([^\/]+)/);
     if (match) {
       url = `https://docs.google.com/spreadsheets/d/${match[1]}/export?format=csv`;
@@ -26,7 +24,6 @@ async function getSheetData() {
   }
 }
 
-// Gemini দিয়ে রিপ্লাই বানানো
 async function askGemini(userMsg, sheetData) {
   const prompt = `তুমি Future IT এর দোকানের সহকারী। বাংলায় সুন্দর করে, ছোট করে উত্তর দাও।
 
@@ -41,13 +38,12 @@ ${sheetData}
 - দাম না জানলে বানিয়ে বলো না`;
 
   const res = await axios.post(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${GEMINI_KEY}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_KEY}`,
     { contents: [{ parts: [{ text: prompt }] }] }
   );
   return res.data.candidates[0].content.parts[0].text;
 }
 
-// Webhook Verify
 app.get("/webhook", (req, res) => {
   if (req.query["hub.verify_token"] === VERIFY_TOKEN) {
     res.send(req.query["hub.challenge"]);
@@ -56,7 +52,6 @@ app.get("/webhook", (req, res) => {
   }
 });
 
-// মেসেজ আসলে
 app.post("/webhook", async (req, res) => {
   res.sendStatus(200);
   try {
