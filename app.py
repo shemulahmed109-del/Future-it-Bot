@@ -38,7 +38,7 @@ def webhook():
             gem_url = "https://api.groq.com/openai/v1/chat/completions"
             headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
             payload = {
-                "model": "llama-3.3-70b-versatile",
+                "model": "llama-3.1-8b-instant",
                 "messages": [
                     {"role": "system", "content": "You are FutureIT Bot, a helpful assistant. Reply in same language user used."},
                     {"role": "user", "content": text}
