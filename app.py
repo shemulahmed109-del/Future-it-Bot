@@ -1,64 +1,54 @@
+import os, requests
 from flask import Flask, request, jsonify
-import requests
-import os
-from google import genai
 
 app = Flask(__name__)
 
-# --- তোমার Token গুলা এখানে বসাইবা ---
+VERIFY_TOKEN = "whatsapp123"
 WHATSAPP_TOKEN = "EAGiprTOJkqwBTAl02ObkkgUoCwW5YZBejxJiJ1Uo0EHLZBrMAGYCG17lEaMXqRJH2MLMK5sjHreiBXu3MML4ZCHvh45NQpsIJLZALjkM4lQMZCdrfmnKRnoVAF5Wiq7ZAXYZCiFZAX21vdEBoUWb9OysamlpcShqXm6L4MtERjda3NjbjERooJhVnbt5aTFAMZCCpBkFLjvGjLS8fMZCTWndeP0iCokegbub59PWCgW22RZAtT5zE7HXaQtwumhu9NYDJzJRHZConiKrCjoSj8ZCmkV9R28uW"
-GEMINI_API_KEY = "AQ.Ab8RN6JM6rWeiIrBcnQ4HnsymduWJlJnKy8yLDPiwxJiicuoUA"
-VERIFY_TOKEN = "futureit123"
-PHONE_NUMBER_ID = "1060611685761729"
-# ------------------------------------
+PHONE_NUMBER_ID = "1550056474854082"
+OPENROUTER_KEY = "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"
 
-client = genai.Client(api_key=GEMINI_API_KEY)
-
-@app.route('/')
-def home():
-    return "FutureIT Bot is Running!"
-
-@app.route('/webhook', methods=['GET'])
-def verify():
-    mode = request.args.get('hub.mode')
-    token = request.args.get('hub.verify_token')
-    challenge = request.args.get('hub.challenge')
-    if mode == 'subscribe' and token == VERIFY_TOKEN:
-        return challenge, 200
-    return "Verification failed", 403
-
-@app.route('/webhook', methods=['POST'])
-def webhook():
+def ask_ai(user_msg):
+    url = "https://openrouter.ai/api/v1/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {OPENROUTER_KEY}",
+        "Content-Type": "application/json"
+    }
+    data = {
+        "model": "meta-llama/llama-3.1-8b-instruct:free",
+        "messages": [{"role": "user", "content": user_msg}]
+    }
+    res = requests.post(url, headers=headers, json=data)
+    print(res.json())
     try:
-        data = request.get_json()
-        entry = data['entry'][0]['changes'][0]['value']
-        if 'messages' in entry:
-            msg = entry['messages'][0]
-            from_number = msg['from']
-            text = msg['text']['body']
-            print(f"Message from {from_number}: {text}")
+        return res.json()["choices"][0]["message"]["content"]
+    except:
+        return "ভাই একটু পরে আবার চেষ্টা করো"
 
-            # Gemini দিয়ে উত্তর বানাও
-            response = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=f"You are FutureIT Bot, a helpful assistant. Reply in same language user used. User: {text}"
-            )
-            reply = response.text
-
-            # WhatsApp এ পাঠাও
-            url = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
-            headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
-            payload = {
-                "messaging_product": "whatsapp",
-                "to": from_number,
-                "type": "text",
-                "text": {"body": reply}
-            }
-            requests.post(url, headers=headers, json=payload)
-        return "OK", 200
+@app.route("/webhook", methods=["GET", "POST"])
+def webhook():
+    if request.method == "GET":
+        if request.args.get("hub.verify_token") == VERIFY_TOKEN:
+            return request.args.get("hub.challenge")
+        return "Invalid", 403
+    data = request.get_json()
+    try:
+        msg = data["entry"][0]["changes"][0]["value"]["messages"][0]
+        from_number = msg["from"]
+        text = msg["text"]["body"]
+        print(f"Message from {from_number}: {text}")
+        reply = ask_ai(text)
+        send_url = f"https://graph.facebook.com/v18.0/{PHONE_NUMBER_ID}/messages"
+        send_headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}", "Content-Type": "application/json"}
+        send_data = {"messaging_product": "whatsapp", "to": from_number, "text": {"body": reply}}
+        requests.post(send_url, headers=send_headers, json=send_data)
     except Exception as e:
         print(f"Error: {e}")
-        return "OK", 200
+    return jsonify({"status": "ok"})
 
-if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=10000)
+@app.route("/")
+def home():
+    return "Bot is running"
+
+if __name__ == "__main__":
+    app.run(port=5000)
